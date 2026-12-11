@@ -42,8 +42,9 @@ enum ModelUse: String, CaseIterable, Identifiable, Hashable {
 
     /// Local models only decide and write Senses' notes.
     var local: Bool { self == .decision || self == .senses }
-    /// Senses never leaves the phone.
-    var accounts: Bool { self != .senses }
+    /// Every use can run on an account; Senses stays on the phone until the owner picks an
+    /// account's model for it. (Fork patch.)
+    var accounts: Bool { true }
 }
 
 /// A provider as the Models page lists it: one of the hosted types, one custom provider, or Local.
@@ -72,15 +73,15 @@ enum ProviderRef: Hashable, Identifiable {
     var uses: [ModelUse] {
         switch self {
         case .local: [.decision, .senses]
-        // Custom providers cannot decide yet (AccountDecisions.canDecide), so Decisions is not offered.
-        case .custom: [.chat, .voice]
+        // A custom address serves every use: its models are asked the way the chat asks them. (Fork patch.)
+        case .custom: [.chat, .voice, .decision, .senses]
         case .account(let provider):
             ModelUse.allCases.filter { use in
                 switch use {
                 case .chat: ModelAccounts.canChat(provider)
                 case .voice: provider == .openai || provider == .gemini
                 case .decision: AccountDecisions.canDecide(provider)
-                case .senses: false
+                case .senses: true
                 }
             }
         }
@@ -238,6 +239,28 @@ enum SensesLocalModel {
     }
 }
 
+/// The API model that writes Senses' notes, when the owner picks one: any account's model, or a
+/// custom address's. Nothing set runs Senses on the phone, through SensesLocalModel. (Fork patch.)
+enum SensesAccountModel {
+    private static let key = "senses.accountModel"
+
+    static var pick: (provider: ModelProvider, model: String)? {
+        guard let raw = UserDefaults.standard.string(forKey: key), let cut = raw.firstIndex(of: "|"),
+              let provider = ModelProvider(rawValue: String(raw[raw.startIndex..<cut])) else { return nil }
+        let model = String(raw[raw.index(after: cut)...])
+        return model.isEmpty ? nil : (provider, model)
+    }
+
+    static func set(_ provider: ModelProvider, model: String) {
+        UserDefaults.standard.set("\(provider.rawValue)|\(model)", forKey: key)
+        ModelKeys.saved += 1
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 // MARK: Decisions on an account
 
 /// The models of an account that its Decisions picker offers: Luna and the fast models until the
@@ -325,7 +348,7 @@ enum ModelPicks {
                     let voiceAccount: VoiceAccount = provider == .gemini ? .gemini : .openai
                     items = ModelCatalog.voiceOffered(for: voiceAccount, storage: storage).map { .init(name: $0.name, pick: .voice(voiceAccount, $0.id)) }
                 case .decision: items = DecisionOffers.available(provider).map { .init(name: $0.shortName, pick: .account(provider, $0.id)) }
-                case .senses: items = []
+                case .senses: items = ModelCatalog.available(provider, storage: storage).map { .init(name: $0.shortName, pick: .account(provider, $0.id)) }
                 }
                 if !items.isEmpty { groups.append(ModelGroup(id: ref.id, name: ref.name, items: items)) }
             case .custom(let id):
@@ -338,8 +361,8 @@ enum ModelPicks {
                     let listed = !(storage.defaults.stringArray(forKey: "models.listed.voice.custom.\(id.uuidString)") ?? []).isEmpty
                     items = listed || VoiceDirect.isOn(.custom(id), storage: storage)
                         ? ModelCatalog.voiceOffered(for: .custom(id), storage: storage).map { .init(name: $0.name, pick: .voice(.custom(id), $0.id)) } : []
-                case .decision: items = []
-                case .senses: items = []
+                case .decision: items = split(DecisionOffers.available(.custom), custom) { .account(.custom, $0) }
+                case .senses: items = split(ModelCatalog.available(.custom, storage: storage), custom) { .account(.custom, $0) }
                 }
                 if !items.isEmpty { groups.append(ModelGroup(id: ref.id, name: custom.displayName, items: items)) }
             }
@@ -368,6 +391,7 @@ enum ModelPicks {
                 return .account(pick.provider, pick.model)
             }
         case .senses:
+            if let pick = SensesAccountModel.pick, pick.provider.piModel(pick.model) != nil { return .account(pick.provider, pick.model) }
             return SensesLocalModel.current.map(ModelPick.local) ?? .off
         }
     }
@@ -393,8 +417,9 @@ enum ModelPicks {
         case (.decision, .local(.downloaded)): QuickFixes.choice = .downloaded
         case (.decision, .account(let provider, let id)): QuickFixes.pickAccount(provider, model: id)
         case (.decision, .off): QuickFixes.choice = .none
-        case (.senses, .local(let model)): SensesLocalModel.set(model)
-        case (.senses, .off): SensesLocalModel.set(nil)
+        case (.senses, .account(let provider, let id)): SensesAccountModel.set(provider, model: id)
+        case (.senses, .local(let model)): SensesAccountModel.clear(); SensesLocalModel.set(model)
+        case (.senses, .off): SensesAccountModel.clear(); SensesLocalModel.set(nil)
         default: return
         }
         ModelKeys.saved += 1
@@ -584,6 +609,16 @@ struct ModelTickList: View {
                 guard let parsed = CustomProviders.parse(choice.id), parsed.provider == id else { return nil }
                 return Row(id: choice.id, name: choice.shortName, fast: ModelCatalog.fast(parsed.model), on: on.contains(choice.id))
             }
+        case (.account(let p), .senses):
+            let chosen = SensesAccountModel.pick
+            let chosenProvider = chosen.map { $0.provider }
+            let chosenModel = chosen.map { $0.model }
+            return ModelCatalog.available(p).map { Row(id: $0.id, name: $0.shortName, fast: ModelCatalog.fast($0.id),
+                on: chosenProvider == p && chosenModel == $0.id) }
+        case (.custom(let id), .senses):
+            let chosenModel = SensesAccountModel.pick.map { $0.model }
+            return ModelCatalog.all(custom: id).map { Row(id: $0.id, name: $0.shortName, fast: ModelCatalog.fast($0.id),
+                on: chosenModel == $0.id) }
         default:
             return []
         }
@@ -608,6 +643,16 @@ struct ModelTickList: View {
             if let model = LocalModels.onPhone.first(where: { $0.id == row.id }) { LocalModels.setOffered(model, on, for: use) }
         case (.account(let p), .chat): ModelCatalog.set(row.id, on: on, for: p)
         case (.custom, .chat): ModelCatalog.set(row.id, on: on, for: .custom)
+        case (.account(let p), .senses):
+            let chosen = SensesAccountModel.pick
+            let chosenProvider = chosen.map { $0.provider }
+            let chosenModel = chosen.map { $0.model }
+            if on { SensesAccountModel.set(p, model: row.id) }
+            else if chosenProvider == p, chosenModel == row.id { SensesAccountModel.clear(); ModelKeys.saved += 1 }
+        case (.custom, .senses):
+            let chosenModel = SensesAccountModel.pick.map { $0.model }
+            if on { SensesAccountModel.set(.custom, model: row.id) }
+            else if chosenModel == row.id { SensesAccountModel.clear(); ModelKeys.saved += 1 }
         case (_, .voice):
             ModelCatalog.setVoice(row.id, on: on, for: voiceAccount)
             // The last voice model unticked turns this account's live voice off.
@@ -660,7 +705,7 @@ struct ModelTickList: View {
                 AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice needs the Realtime API."))
             }
         case .decision: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Decisions on the Models page. A small, fast model works best."))
-        case .senses: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses only runs on this iPhone."))
+        case .senses: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses runs on this iPhone until an account's model is ticked here; what it reads then goes to that provider."))
         }
     }
 
