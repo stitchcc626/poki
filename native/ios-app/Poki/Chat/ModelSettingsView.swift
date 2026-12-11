@@ -435,7 +435,7 @@ struct AddAccount: View {
                     }
                 } footer: {
                     Group {
-                        Text("Chat works with every provider. Decisions work with the built-in providers. Voice works with ChatGPT, OpenAI, Gemini, or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there.")
+                        Text("Chat, decisions and senses work with every provider, built-in or a custom endpoint. Voice works with ChatGPT, OpenAI, Gemini, or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there.")
                     }
                     .settingsFooter()
                 }
@@ -452,7 +452,7 @@ struct AddAccount: View {
 
     /// Match the picker and executor: custom endpoints cannot run decisions.
     static func capabilities(_ provider: ModelProvider) -> String {
-        if provider == .custom { return AppLocalization.text(LocalizedStringResource("Chat and voice")) }
+        if provider == .custom { return AppLocalization.text(LocalizedStringResource("Chat, voice, decisions and senses")) }
         if ModelAccounts.canTalkLive(provider) { return AppLocalization.text(LocalizedStringResource("Chat, voice and decisions")) }
         if ModelAccounts.canChat(provider) { return AppLocalization.text(LocalizedStringResource("Chat and decisions")) }
         return AppLocalization.text(LocalizedStringResource("Coming in an update"))
