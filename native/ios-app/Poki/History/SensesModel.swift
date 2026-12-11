@@ -21,6 +21,8 @@ enum SensesModel {
 
     /// Whether the chosen model can answer now.
     static var available: Bool {
+        // An account's model picked for Senses can answer whatever the on-device switch says.
+        if SensesAccountModel.pick != nil { return true }
         switch choice {
         case .onDevice: BacktapeWriter.available
         case .chat: ModelKeys.hasUsableKey && ModelKeys.selectedProvider.piModel(ModelKeys.selectedModel) != nil
@@ -29,23 +31,34 @@ enum SensesModel {
 
     /// One answer from the chosen model, or nil.
     static func ask(_ text: String, instructions: String, using insightModel: SensesInsightModel? = nil) async -> String? {
+        // The account's model, or the custom address's, that the owner picked for Senses answers here,
+        // whichever Insight Model is set. (Fork patch.)
+        if let pick = SensesAccountModel.pick {
+            return await askAccount(pick.provider, model: pick.model, text: text, instructions: instructions)
+        }
         switch insightModel ?? choice {
         case .onDevice:
             return await BacktapeWriter.ask(text, instructions: instructions)
         case .chat:
-            let provider = ModelKeys.selectedProvider
-            guard ModelKeys.hasUsableKey, let model = provider.piModel(ModelKeys.selectedModel) else { return nil }
-            let loop = PiLoop(provider: provider, model: model, tools: []) { _ in .init(text: "No tools.", jpeg: nil, isError: true) }
-            let reply = Reply()
-            let outcome = await loop.run(text, instructions: instructions, maxTurns: 1) { said in
-                if reply.text == nil { reply.text = said }
-            }
-            guard outcome == .done, let said = reply.text else {
-                AppLog.shared.add("history", "senses insight: the chat model did not answer")
-                return nil
-            }
-            return said
+            guard ModelKeys.hasUsableKey else { return nil }
+            return await askAccount(ModelKeys.selectedProvider, model: ModelKeys.selectedModel, text: text, instructions: instructions)
         }
+    }
+
+    /// One answer from an account's model through pi, the code the chat runs on. nil when there is no
+    /// answer: Senses then says nothing rather than guess.
+    private static func askAccount(_ provider: ModelProvider, model id: String, text: String, instructions: String) async -> String? {
+        guard let model = provider.piModel(id) else { return nil }
+        let loop = PiLoop(provider: provider, model: model, tools: []) { _ in .init(text: "No tools.", jpeg: nil, isError: true) }
+        let reply = Reply()
+        let outcome = await loop.run(text, instructions: instructions, maxTurns: 1) { said in
+            if reply.text == nil { reply.text = said }
+        }
+        guard outcome == .done, let said = reply.text else {
+            AppLog.shared.add("history", "senses insight: the account model did not answer")
+            return nil
+        }
+        return said
     }
 
     @MainActor private final class Reply { var text: String? }
