@@ -24,8 +24,8 @@ enum SensesModel {
         // An account's model picked for Senses can answer whatever the on-device switch says.
         if SensesAccountModel.pick != nil { return true }
         switch choice {
-        case .onDevice: BacktapeWriter.available
-        case .chat: ModelKeys.hasUsableKey && ModelKeys.selectedProvider.piModel(ModelKeys.selectedModel) != nil
+        case .onDevice: return BacktapeWriter.available
+        case .chat: return ModelKeys.hasUsableKey && ModelKeys.selectedProvider.piModel(ModelKeys.selectedModel) != nil
         }
     }
 
