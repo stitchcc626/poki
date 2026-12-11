@@ -11,9 +11,12 @@ enum AccountDecisions {
     /// OpenAI's decision model, on its Decisions API.
     static let luna = "gpt-6-luna"
 
-    /// Custom providers have their own pages now and are not offered here yet: a pick left from when
-    /// the one custom account could decide reads as Off.
-    static func canDecide(_ provider: ModelProvider) -> Bool { provider != .custom && ModelAccounts.canChat(provider) }
+    /// A custom address decides too: its model is asked the same way the chat asks it, through pi.
+    /// (Fork patch: Decisions used to be built-in accounts only.)
+    static func canDecide(_ provider: ModelProvider) -> Bool {
+        if provider == .custom { return CustomProviders.all.contains { $0.primary != nil } }
+        return ModelAccounts.canChat(provider)
+    }
 
     /// The account's models that can decide: Luna first for an OpenAI API key, then its chat models,
     /// the fast ones first.
