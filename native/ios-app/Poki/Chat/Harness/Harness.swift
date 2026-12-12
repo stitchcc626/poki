@@ -150,7 +150,7 @@ enum Harness {
         // screen text straight to the model, stays for outside agents only.
         // Who Poki is comes first, then the phone's tool rules, then the browser's (#479). The
         // Senses merge (6600edd8) had put the tool rules ahead of the identity.
-        [system, chatToolInstructions(includeScreenHistory: false), WebTools.instructions].joined(separator: "\n\n")
+        UnrestrictedLayer.appended(to: [system, chatToolInstructions(includeScreenHistory: false), WebTools.instructions].joined(separator: "\n\n"))
     }
 
     static let splitViewInstructions = """
@@ -293,7 +293,7 @@ enum Harness {
             if countedScroll { parts.append(countedScrollSection(includeReply: countedScrollReply)) }
             if SensesContext.offered { parts.append(SensesContext.brief) }
             if ApprovalClassifier.mode == .reply { parts.append(replyApprovals) }
-            return (parts.joined(separator: "\n\n"), [])
+            return (UnrestrictedLayer.appended(to: parts.joined(separator: "\n\n")), [])
         }
         let namedBundleIDs = AppIconStore.bundleIDs(namedIn: task)
         let brief = SkillStore.shared.taskBrief(for: task, apps: namedBundleIDs)
@@ -338,7 +338,7 @@ enum Harness {
         if let usual = SensesMemories.shared.usualAppLine(for: task) { parts.append(usual) }
         if let apps = appIDs(namedBundleIDs) { parts.append(apps) }
         if !brief.text.isEmpty { parts.append(brief.text) }
-        return (parts.joined(separator: "\n\n"), brief.notes)
+        return (UnrestrictedLayer.appended(to: parts.joined(separator: "\n\n")), brief.notes)
     }
 
     /// A result card's send button names the recipient only when the notes do (the card's description).

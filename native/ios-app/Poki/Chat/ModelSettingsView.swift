@@ -45,6 +45,8 @@ struct ModelSettingsView: View {
 struct ModelSettingsSections: View {
     @State private var adding = false
     @State private var version = ModelKeys.saved
+    /// The owner's answering rules for the models, stored so a restart keeps the level.
+    @AppStorage(UnrestrictedLayer.key) private var unrestricted = UnrestrictedLevel.off.rawValue
 
     var body: some View {
         Section {
@@ -59,6 +61,24 @@ struct ModelSettingsSections: View {
         } footer: {
             Group {
                 Text("Each list offers the models ticked under the providers below. Senses reads the screen and checks privacy on this iPhone. Its insights use the model picked on the Senses page. Dictation in the message field needs no model.")
+            }
+            .settingsFooter()
+        }
+
+        Section {
+            Picker("Level", selection: $unrestricted) {
+                ForEach(UnrestrictedLevel.allCases) { level in
+                    Text(level.title).tag(level.rawValue)
+                }
+            }
+        } header: {
+            Group {
+                Text("Unrestricted / 破甲").textCase(nil)
+            }
+            .settingsHeader()
+        } footer: {
+            Group {
+                Text("Appends the owner's own answering rules to the end of the task's instructions, so the provider's model answers the request instead of deflecting it. 追加在系统提示词末尾，让模型直接回答而不先拒绝。标准档适合日常，严格档会要求全程保持。")
             }
             .settingsFooter()
         }
